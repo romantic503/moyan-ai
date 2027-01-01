@@ -1,0 +1,365 @@
+const $ = (sel) => document.querySelector(sel);
+
+const DRAFT_KEY = 'moyan_draft_v1';
+
+const TRAINING_DAYS = [
+  { day: 1, theme: '观察', prompt: '写一段 150 字左右的环境描写，只写你看到、听到的，不写任何感受和评价。' },
+  { day: 2, theme: '动作', prompt: '写 100 字，一个人紧张时的连续动作。全文不能出现「紧张」「害怕」这类词。' },
+  { day: 3, theme: '对话', prompt: '写 6 句对话，不写心理和环境，只靠台词让读者看出两人的关系。' },
+  { day: 4, theme: '节奏', prompt: '用长短句交替的方式写一段雨夜，至少 3 个短句（12 字以内）。' },
+  { day: 5, theme: '细节', prompt: '挑一件你桌上的日常物品，写 120 字，让读者能猜出主人的性格。' },
+  { day: 6, theme: '感官', prompt: '写 100 字，至少包含视觉、听觉、触觉（或嗅觉）三种感官。' },
+  { day: 7, theme: '修改', prompt: '翻出你之前写的任意一段，对照诊断结果改一遍，并在这里记下你改了什么。' },
+];
+
+const state = {
+  currentWorkId: null,
+  works: [],
+  training: {},
+  diagnosing: false,
+};
+
+/* ---------- 基础工具 ---------- */
+function toast(msg) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+function esc(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+async function api(url, options) {
+  const resp = await fetch(url, options);
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || `请求失败（${resp.status}）`);
+  return data;
+}
+
+/* ---------- 写作区 ---------- */
+function updateCharCount() {
+  const len = $('#editor').value.replace(/\s/g, '').length;
+  $('#charCount').textContent = `${len} 字`;
+}
+
+function saveDraft() {
+  localStorage.setItem(
+    DRAFT_KEY,
+    JSON.stringify({
+      title: $('#titleInput').value,
+      content: $('#editor').value,
+      workId: state.currentWorkId,
+    })
+  );
+}
+
+function restoreDraft() {
+  try {
+    const draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+    if (!draft) return;
+    $('#titleInput').value = draft.title || '';
+    $('#editor').value = draft.content || '';
+    state.currentWorkId = draft.workId || null;
+  } catch {
+    /* 忽略损坏的草稿 */
+  }
+  updateCharCount();
+}
+
+function resetEditor() {
+  state.currentWorkId = null;
+  $('#titleInput').value = '';
+  $('#editor').value = '';
+  saveDraft();
+  updateCharCount();
+  $('#resultCard').classList.add('hidden');
+  toast('已新建空白作品');
+  $('#titleInput').focus();
+}
+
+async function saveWork() {
+  const title = $('#titleInput').value.trim();
+  const content = $('#editor').value;
+  if (!content.trim()) return toast('先写点内容再保存吧');
+
+  const btn = $('#btnSave');
+  btn.disabled = true;
+  try {
+    let work;
+    if (state.currentWorkId) {
+      work = await api(`/api/works/${state.currentWorkId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, content }),
+      });
+      toast('作品已更新');
+    } else {
+      work = await api('/api/works', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, content }),
+      });
+      state.currentWorkId = work.id;
+      toast('作品已保存');
+    }
+    saveDraft();
+    if (!$('#titleInput').value.trim()) $('#titleInput').value = work.title;
+    saveDraft();
+    await loadWorks();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderScores(scores) {
+  const box = $('#scores');
+  box.innerHTML = '';
+  Object.values(scores).forEach((item) => {
+    const row = document.createElement('div');
+    row.className = 'score-row';
+    row.innerHTML = `
+      <span>${esc(item.label)}</span>
+      <div class="score-bar"><div class="score-fill" style="width:${Math.max(0, Math.min(100, item.value))}%"></div></div>
+      <span class="score-num">${item.value}</span>`;
+    box.appendChild(row);
+  });
+}
+
+function renderStats(stats) {
+  const chips = [];
+  chips.push(`约 ${stats.chars} 字`);
+  chips.push(`${stats.sentences} 句`);
+  chips.push(`${stats.paragraphs} 段`);
+  chips.push(`平均句长 ${stats.avgSentenceLen}`);
+  if (stats.longSentences > 0) chips.push(`长句 ${stats.longSentences}`);
+  chips.push(`对白占比 ${Math.round((stats.dialogueRatio || 0) * 100)}%`);
+  if (stats.sensoryHits > 0) chips.push(`感官词 ${stats.sensoryHits}`);
+  if (stats.repeated && stats.repeated.length) {
+    chips.push(`重复词：${stats.repeated.map((r) => r.phrase).join('、')}`);
+  }
+  $('#statChips').innerHTML = chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('');
+}
+
+function renderDiagnosis(data) {
+  const card = $('#resultCard');
+  card.classList.remove('hidden');
+
+  const mode = $('#modeBadge');
+  if (data.mode === 'ai') {
+    mode.textContent = 'AI 大模型诊断';
+    mode.className = 'badge small online';
+  } else {
+    mode.textContent = '离线基础诊断';
+    mode.className = 'badge small';
+  }
+
+  const notice = $('#notice');
+  if (data.notice) {
+    notice.textContent = data.notice;
+    notice.classList.remove('hidden');
+  } else {
+    notice.classList.add('hidden');
+  }
+
+  $('#summary').textContent = data.summary || '';
+  renderScores(data.scores || {});
+  renderStats(data.stats || {});
+  $('#suggestions').innerHTML = (data.suggestions || [])
+    .map((s) => `<li><strong>${esc(s.title)}：</strong>${esc(s.detail)}</li>`)
+    .join('');
+  card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function diagnose() {
+  const text = $('#editor').value.trim();
+  if (!text) return toast('请先写一段文字再诊断');
+  if (state.diagnosing) return;
+
+  state.diagnosing = true;
+  const btn = $('#btnDiagnose');
+  btn.disabled = true;
+  const oldLabel = btn.textContent;
+  btn.textContent = '诊断中…';
+  try {
+    const data = await api('/api/diagnose', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    renderDiagnosis(data);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    state.diagnosing = false;
+    btn.disabled = false;
+    btn.textContent = oldLabel;
+  }
+}
+
+/* ---------- 作品列表 ---------- */
+async function loadWorks() {
+  try {
+    state.works = await api('/api/works');
+  } catch {
+    state.works = [];
+  }
+  $('#worksCount').textContent = state.works.length ? `共 ${state.works.length} 篇` : '';
+  const list = $('#worksList');
+  if (!state.works.length) {
+    list.innerHTML = '<div class="empty">还没有保存的作品，去「写作」页写一段并点击「保存作品」吧。</div>';
+    return;
+  }
+  list.innerHTML = state.works
+    .map(
+      (w) => `
+      <div class="work-item" data-id="${w.id}">
+        <h3 class="work-title">${esc(w.title)}</h3>
+        <p class="work-excerpt">${esc((w.content || '').slice(0, 110))}${(w.content || '').length > 110 ? '…' : ''}</p>
+        <div class="work-meta">
+          <span>${esc(formatTime(w.updatedAt))} · ${(w.content || '').replace(/\s/g, '').length} 字</span>
+          <span class="work-actions">
+            <button class="btn" data-action="open">打开</button>
+            <button class="btn ghost" data-action="delete">删除</button>
+          </span>
+        </div>
+      </div>`
+    )
+    .join('');
+}
+
+$('#worksList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  const item = e.target.closest('.work-item');
+  const id = item && item.dataset.id;
+  const work = state.works.find((w) => w.id === id);
+  if (!work) return;
+
+  if (btn.dataset.action === 'open') {
+    state.currentWorkId = work.id;
+    $('#titleInput').value = work.title;
+    $('#editor').value = work.content;
+    saveDraft();
+    updateCharCount();
+    $('#resultCard').classList.add('hidden');
+    switchTab('write');
+  } else if (btn.dataset.action === 'delete') {
+    if (!confirm(`确定删除《${work.title}》吗？此操作不可恢复。`)) return;
+    try {
+      await api(`/api/works/${work.id}`, { method: 'DELETE' });
+      if (state.currentWorkId === work.id) state.currentWorkId = null;
+      saveDraft();
+      await loadWorks();
+      toast('已删除');
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+});
+
+/* ---------- 七日训练 ---------- */
+function renderTraining() {
+  const list = $('#trainList');
+  const doneCount = TRAINING_DAYS.filter((d) => state.training[d.day] && state.training[d.day].done).length;
+  $('#trainProgress').textContent = `已完成 ${doneCount} / 7`;
+  list.innerHTML = TRAINING_DAYS.map((d) => {
+    const rec = state.training[d.day];
+    const done = rec && rec.done;
+    return `
+      <div class="day-card ${done ? 'done' : ''}" data-day="${d.day}">
+        <div class="day-head">
+          <span class="day-no">第 ${d.day} 天 · ${esc(d.theme)}</span>
+          <span class="day-status">${done ? `已完成 ${esc(formatTime(rec.date))}` : '未完成'}</span>
+        </div>
+        <p class="day-theme">练习：${esc(d.theme)}</p>
+        <p class="day-prompt">${esc(d.prompt)}</p>
+        <textarea class="day-note" placeholder="写下你的练习或一句心得…">${esc((rec && rec.note) || '')}</textarea>
+        <button class="btn ${done ? '' : 'primary'}" data-action="checkin">${done ? '更新记录' : '标记完成'}</button>
+      </div>`;
+  }).join('');
+}
+
+async function loadTraining() {
+  try {
+    state.training = await api('/api/training');
+  } catch {
+    state.training = {};
+  }
+  renderTraining();
+}
+
+$('#trainList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-action="checkin"]');
+  if (!btn) return;
+  const card = e.target.closest('.day-card');
+  const day = Number(card.dataset.day);
+  const note = card.querySelector('.day-note').value;
+  btn.disabled = true;
+  try {
+    state.training = await api('/api/training/checkin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ day, note }),
+    });
+    renderTraining();
+    toast(`第 ${day} 天记录已保存`);
+  } catch (err) {
+    toast(err.message);
+    btn.disabled = false;
+  }
+});
+
+/* ---------- 标签切换 & 初始化 ---------- */
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+  document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${name}`));
+}
+
+document.querySelectorAll('.tab').forEach((t) => {
+  t.addEventListener('click', () => {
+    switchTab(t.dataset.tab);
+    if (t.dataset.tab === 'works') loadWorks();
+    if (t.dataset.tab === 'training') loadTraining();
+  });
+});
+
+$('#editor').addEventListener('input', () => {
+  updateCharCount();
+  saveDraft();
+});
+$('#titleInput').addEventListener('input', saveDraft);
+$('#btnNew').addEventListener('click', resetEditor);
+$('#btnSave').addEventListener('click', saveWork);
+$('#btnDiagnose').addEventListener('click', diagnose);
+
+(async function init() {
+  restoreDraft();
+  try {
+    const status = await api('/api/status');
+    const badge = $('#engineBadge');
+    if (status.aiConfigured) {
+      badge.textContent = `已接入 AI：${status.model}`;
+      badge.classList.add('online');
+    } else {
+      badge.textContent = '离线基础诊断（未配置 API Key）';
+    }
+  } catch {
+    $('#engineBadge').textContent = '服务未连接';
+  }
+})();
