@@ -1,6 +1,6 @@
 {
   "name": "moyan-ai",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "墨研 AI - 开源中文 AI 写作助手",
   "main": "server.js",
   "scripts": {
