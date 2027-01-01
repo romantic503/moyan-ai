@@ -313,3 +313,141 @@ h1 { margin: 0; font-size: 22px; letter-spacing: 2px; }
   .editor-foot { flex-direction: column; align-items: stretch; }
   #charCount { align-self: flex-end; }
 }
+
+/* ---------- v0.2.0 新增：诊断分区 / 自动保存 / 搜索 ---------- */
+.ver {
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: var(--ink-soft);
+  font-weight: 400;
+  vertical-align: middle;
+  margin-left: 4px;
+}
+
+.editor-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.save-status { color: var(--jade); }
+
+.loading-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-soft);
+  font-size: 14.5px;
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.analysis-block { margin-top: 18px; }
+.sub-hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-soft);
+  margin-left: 6px;
+}
+
+.sentence-list { display: grid; gap: 10px; }
+.sentence-item {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #fbf8f1;
+}
+.sentence-item.warn { border-left: 3px solid var(--accent); background: #fdf9f3; }
+.sentence-item.ok { border-left: 3px solid var(--jade); }
+.sentence-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.sentence-no { font-size: 12.5px; color: var(--ink-soft); }
+.issue-tag {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid #e3c4bb;
+}
+.ok-tag {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eaf3ee;
+  color: var(--jade);
+  border: 1px solid #bfd8cc;
+}
+.sentence-text {
+  margin: 2px 0 6px;
+  font-size: 14.5px;
+  line-height: 1.8;
+}
+.sentence-note {
+  margin: 2px 0;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: #4a4238;
+}
+.sentence-note strong { color: var(--ink); }
+
+.analysis-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin-top: 18px;
+}
+@media (min-width: 700px) {
+  .analysis-grid { grid-template-columns: 1fr 1fr; }
+  .analysis-grid .analysis-card:first-child { grid-column: 1 / -1; }
+}
+.analysis-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  background: #fbf8f1;
+}
+.analysis-card .sub { margin-top: 0; }
+.analysis-text {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.8;
+  color: #4a4238;
+}
+
+.search-wrap { margin-bottom: 12px; }
+.search-input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 14.5px;
+  color: var(--ink);
+  outline: none;
+  box-shadow: var(--shadow);
+}
+.search-input:focus { border-color: #c9a89e; }
+.empty.small { padding: 14px 10px; font-size: 13.5px; }
+
+@media (max-width: 520px) {
+  .analysis-grid { gap: 10px; }
+  .sentence-text { font-size: 14px; }
+  .sentence-item { padding: 9px 10px; }
+  .editor-meta { width: 100%; justify-content: space-between; }
+}

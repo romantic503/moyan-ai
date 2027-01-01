@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>墨研 AI · 中文写作助手</title>
+  <title>墨研 AI · 中文写作诊断助手</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -12,8 +12,8 @@
       <div class="brand">
         <span class="seal">墨</span>
         <div>
-          <h1>墨研 AI</h1>
-          <p class="tagline">只给建议、不代写的中文写作诊断助手</p>
+          <h1>墨研 AI <span class="ver">MOYAN</span></h1>
+          <p class="tagline">只给建议、不代写的中文文学写作诊断助手</p>
         </div>
       </div>
       <div id="engineBadge" class="badge">检测引擎中…</div>
@@ -29,15 +29,23 @@
     <section id="tab-write" class="panel active">
       <div class="card editor-card">
         <input id="titleInput" class="title-input" type="text" maxlength="60" placeholder="作品标题（可留空）" />
-        <textarea id="editor" class="editor" placeholder="在这里写下你的段落、片段或一章内容……&#10;&#10;写完后点击「诊断这段文字」，墨研会从清晰度、节奏感、画面/感官、对话张力、用词变化五个角度给出建议。"></textarea>
+        <textarea id="editor" class="editor" placeholder="在这里写下你的段落、片段或一章内容……&#10;&#10;写完后点击「诊断这段文字」，墨研会从清晰度、节奏感、画面感、情绪感染力、对话张力五个角度，给出逐句分析、意象分析、潜台词分析与语言风格分析。只提建议，不改写你的原文。"></textarea>
         <div class="editor-foot">
-          <span id="charCount" class="muted">0 字</span>
+          <div class="editor-meta">
+            <span id="charCount" class="muted">0 字</span>
+            <span id="saveStatus" class="muted save-status"></span>
+          </div>
           <div class="actions">
             <button id="btnNew" class="btn ghost">新建</button>
             <button id="btnSave" class="btn">保存作品</button>
             <button id="btnDiagnose" class="btn primary">诊断这段文字</button>
           </div>
         </div>
+      </div>
+
+      <div id="loadingCard" class="card loading-card hidden">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="loadingText">正在分析文字，请稍候…</span>
       </div>
 
       <div id="resultCard" class="card result-card hidden">
@@ -49,8 +57,29 @@
         <p id="summary" class="summary"></p>
 
         <div id="scores" class="scores"></div>
-
         <div id="statChips" class="chips"></div>
+
+        <section class="analysis-block">
+          <h3 class="sub">句子分析 <span class="sub-hint">逐句指出问题与方向，不改写原句</span></h3>
+          <div id="sentences" class="sentence-list"></div>
+        </section>
+
+        <div class="analysis-grid">
+          <section class="analysis-card">
+            <h3 class="sub">意象分析</h3>
+            <div id="imageryItems" class="chips"></div>
+            <p id="imageryComment" class="analysis-text"></p>
+          </section>
+          <section class="analysis-card">
+            <h3 class="sub">潜台词分析</h3>
+            <p id="subtextNote" class="analysis-text"></p>
+          </section>
+          <section class="analysis-card">
+            <h3 class="sub">语言风格分析</h3>
+            <div id="styleTags" class="chips"></div>
+            <p id="styleComment" class="analysis-text"></p>
+          </section>
+        </div>
 
         <h3 class="sub">修改建议</h3>
         <ol id="suggestions" class="suggestions"></ol>
@@ -62,6 +91,9 @@
       <div class="panel-head">
         <h2>我的作品</h2>
         <span id="worksCount" class="muted"></span>
+      </div>
+      <div class="search-wrap">
+        <input id="worksSearch" class="search-input" type="search" placeholder="搜索作品标题或正文…" />
       </div>
       <div id="worksList" class="works-list"></div>
     </section>
@@ -78,6 +110,7 @@
   </div>
 
   <div id="toast" class="toast"></div>
+  <script src="autosave.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -1,10 +1,11 @@
 {
   "name": "moyan-ai",
-  "version": "0.1.0",
-  "description": "墨研 AI - 开源中文 AI 写作助手",
+  "version": "0.2.0",
+  "description": "墨研 AI - 开源中文 AI 写作诊断助手",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test test/"
   },
   "engines": {
     "node": ">=18"

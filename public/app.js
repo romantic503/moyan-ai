@@ -1,6 +1,7 @@
 const $ = (sel) => document.querySelector(sel);
 
 const DRAFT_KEY = 'moyan_draft_v1';
+const AUTOSAVE_DELAY = 1800;
 
 const TRAINING_DAYS = [
   { day: 1, theme: '观察', prompt: '写一段 150 字左右的环境描写，只写你看到、听到的，不写任何感受和评价。' },
@@ -25,7 +26,7 @@ function toast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toast._timer);
-  toast._timer = setTimeout(() => el.classList.remove('show'), 2200);
+  toast._timer = setTimeout(() => el.classList.remove('show'), 2400);
 }
 
 function esc(str) {
@@ -36,35 +37,57 @@ function esc(str) {
     .replace(/"/g, '&quot;');
 }
 
+function pad(n) {
+  return String(n).padStart(2, '0');
+}
+
 function formatTime(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatClock(d) {
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 async function api(url, options) {
-  const resp = await fetch(url, options);
+  let resp;
+  try {
+    resp = await fetch(url, options);
+  } catch {
+    throw new Error('无法连接到本地服务，请确认墨研 AI 正在运行');
+  }
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) throw new Error(data.error || `请求失败（${resp.status}）`);
   return data;
 }
 
-/* ---------- 写作区 ---------- */
+/* ---------- 写作区：草稿与自动保存 ---------- */
 function updateCharCount() {
   const len = $('#editor').value.replace(/\s/g, '').length;
   $('#charCount').textContent = `${len} 字`;
 }
 
+function setSaveStatus(text) {
+  $('#saveStatus').textContent = text || '';
+}
+
 function saveDraft() {
-  localStorage.setItem(
-    DRAFT_KEY,
-    JSON.stringify({
-      title: $('#titleInput').value,
-      content: $('#editor').value,
-      workId: state.currentWorkId,
-    })
-  );
+  try {
+    localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        title: $('#titleInput').value,
+        content: $('#editor').value,
+        workId: state.currentWorkId,
+      })
+    );
+    return true;
+  } catch {
+    setSaveStatus('本地草稿保存失败（浏览器存储不可用），请手动保存作品');
+    return false;
+  }
 }
 
 function restoreDraft() {
@@ -80,12 +103,54 @@ function restoreDraft() {
   updateCharCount();
 }
 
+const autosaver = MoyanAutosave.createAutosaver({
+  delay: AUTOSAVE_DELAY,
+  save: (snapshot) => {
+    if (!snapshot.workId) return Promise.resolve(null);
+    return api(`/api/works/${snapshot.workId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: snapshot.title, content: snapshot.content }),
+    });
+  },
+  onSuccess: (snapshot, work) => {
+    if (!work) return;
+    const idx = state.works.findIndex((w) => w.id === work.id);
+    if (idx !== -1) state.works[idx] = work;
+    if (state.currentWorkId === work.id) {
+      setSaveStatus(`已自动保存 ${formatClock(new Date())}`);
+    }
+  },
+  onError: (err, snapshot) => {
+    if (state.currentWorkId === snapshot.workId) {
+      setSaveStatus('自动保存失败，修改已保留，稍后会自动重试或请手动保存');
+    }
+  },
+});
+
+function scheduleAutosave() {
+  saveDraft();
+  if (state.currentWorkId) {
+    // 传入不可变快照；调度器会串行排队，在途保存结束后自动补存最新内容
+    autosaver.schedule({
+      workId: state.currentWorkId,
+      title: $('#titleInput').value.trim(),
+      content: $('#editor').value,
+    });
+  } else {
+    setSaveStatus(`草稿已存本地 ${formatClock(new Date())}`);
+  }
+}
+
 function resetEditor() {
+  // 先把上一部作品尚未写完的改动送出，再新建空白作品
+  autosaver.flush();
   state.currentWorkId = null;
   $('#titleInput').value = '';
   $('#editor').value = '';
   saveDraft();
   updateCharCount();
+  setSaveStatus('');
   $('#resultCard').classList.add('hidden');
   toast('已新建空白作品');
   $('#titleInput').focus();
@@ -96,8 +161,11 @@ async function saveWork() {
   const content = $('#editor').value;
   if (!content.trim()) return toast('先写点内容再保存吧');
 
+  // 等排在队列里的自动保存全部完成后，再提交最新内容，避免旧内容覆盖新内容
+  await autosaver.flush();
   const btn = $('#btnSave');
   btn.disabled = true;
+  btn.textContent = '保存中…';
   try {
     let work;
     if (state.currentWorkId) {
@@ -116,17 +184,19 @@ async function saveWork() {
       state.currentWorkId = work.id;
       toast('作品已保存');
     }
-    saveDraft();
     if (!$('#titleInput').value.trim()) $('#titleInput').value = work.title;
     saveDraft();
-    await loadWorks();
+    setSaveStatus(`已保存 ${formatClock(new Date())}`);
+    await loadWorks($('#worksSearch').value);
   } catch (err) {
     toast(err.message);
   } finally {
     btn.disabled = false;
+    btn.textContent = '保存作品';
   }
 }
 
+/* ---------- 诊断结果渲染 ---------- */
 function renderScores(scores) {
   const box = $('#scores');
   box.innerHTML = '';
@@ -156,13 +226,45 @@ function renderStats(stats) {
   $('#statChips').innerHTML = chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('');
 }
 
+function renderSentences(sentences) {
+  const box = $('#sentences');
+  if (!Array.isArray(sentences) || sentences.length === 0) {
+    box.innerHTML = '<div class="empty small">没有可分析的句子。</div>';
+    return;
+  }
+  box.innerHTML = sentences
+    .map((s) => {
+      const hasIssue = Boolean(s.issue && String(s.issue).trim());
+      return `
+      <div class="sentence-item ${hasIssue ? 'warn' : 'ok'}">
+        <div class="sentence-head">
+          <span class="sentence-no">第 ${esc(s.index)} 句</span>
+          ${hasIssue ? `<span class="issue-tag">${esc(s.issue)}</span>` : '<span class="ok-tag">未发现明显问题</span>'}
+        </div>
+        <p class="sentence-text">「${esc(s.text)}」</p>
+        ${hasIssue ? `
+          <p class="sentence-note"><strong>原因：</strong>${esc(s.reason || '—')}</p>
+          <p class="sentence-note"><strong>建议：</strong>${esc(s.suggestion || '—')}</p>` : ''}
+      </div>`;
+    })
+    .join('');
+}
+
+function renderListTags(box, items) {
+  if (!items || !items.length) {
+    box.innerHTML = '<span class="muted">未检测到</span>';
+    return;
+  }
+  box.innerHTML = items.map((t) => `<span class="chip">${esc(t)}</span>`).join('');
+}
+
 function renderDiagnosis(data) {
   const card = $('#resultCard');
   card.classList.remove('hidden');
 
   const mode = $('#modeBadge');
   if (data.mode === 'ai') {
-    mode.textContent = 'AI 大模型诊断';
+    mode.textContent = 'AI 深度诊断';
     mode.className = 'badge small online';
   } else {
     mode.textContent = '离线基础诊断';
@@ -180,12 +282,23 @@ function renderDiagnosis(data) {
   $('#summary').textContent = data.summary || '';
   renderScores(data.scores || {});
   renderStats(data.stats || {});
+  renderSentences(data.sentences);
+
+  const imagery = data.imagery || {};
+  renderListTags($('#imageryItems'), imagery.items);
+  $('#imageryComment').textContent = imagery.comment || '';
+  $('#subtextNote').textContent = (data.subtext && data.subtext.note) || '';
+  const style = data.style || {};
+  renderListTags($('#styleTags'), style.tags);
+  $('#styleComment').textContent = style.comment || '';
+
   $('#suggestions').innerHTML = (data.suggestions || [])
     .map((s) => `<li><strong>${esc(s.title)}：</strong>${esc(s.detail)}</li>`)
     .join('');
   card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
+/* ---------- 诊断 ---------- */
 async function diagnose() {
   const text = $('#editor').value.trim();
   if (!text) return toast('请先写一段文字再诊断');
@@ -194,8 +307,11 @@ async function diagnose() {
   state.diagnosing = true;
   const btn = $('#btnDiagnose');
   btn.disabled = true;
-  const oldLabel = btn.textContent;
   btn.textContent = '诊断中…';
+  $('#resultCard').classList.add('hidden');
+  $('#loadingCard').classList.remove('hidden');
+  $('#loadingText').textContent = '正在分析文字，请稍候…';
+
   try {
     const data = await api('/api/diagnose', {
       method: 'POST',
@@ -208,27 +324,32 @@ async function diagnose() {
   } finally {
     state.diagnosing = false;
     btn.disabled = false;
-    btn.textContent = oldLabel;
+    btn.textContent = '诊断这段文字';
+    $('#loadingCard').classList.add('hidden');
   }
 }
 
-/* ---------- 作品列表 ---------- */
-async function loadWorks() {
+/* ---------- 作品列表与搜索 ---------- */
+async function loadWorks(query) {
+  const q = String(query == null ? $('#worksSearch').value : query).trim();
   try {
-    state.works = await api('/api/works');
+    state.works = await api(q ? `/api/works?q=${encodeURIComponent(q)}` : '/api/works');
   } catch {
     state.works = [];
   }
-  $('#worksCount').textContent = state.works.length ? `共 ${state.works.length} 篇` : '';
   const list = $('#worksList');
+  $('#worksCount').textContent = state.works.length ? `共 ${state.works.length} 篇` : '';
+
   if (!state.works.length) {
-    list.innerHTML = '<div class="empty">还没有保存的作品，去「写作」页写一段并点击「保存作品」吧。</div>';
+    list.innerHTML = q
+      ? `<div class="empty">没有找到包含「${esc(q)}」的作品。</div>`
+      : '<div class="empty">还没有保存的作品，去「写作」页写一段并点击「保存作品」吧。</div>';
     return;
   }
   list.innerHTML = state.works
     .map(
       (w) => `
-      <div class="work-item" data-id="${w.id}">
+      <div class="work-item" data-id="${esc(w.id)}">
         <h3 class="work-title">${esc(w.title)}</h3>
         <p class="work-excerpt">${esc((w.content || '').slice(0, 110))}${(w.content || '').length > 110 ? '…' : ''}</p>
         <div class="work-meta">
@@ -243,6 +364,12 @@ async function loadWorks() {
     .join('');
 }
 
+let searchTimer = null;
+$('#worksSearch').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => loadWorks($('#worksSearch').value), 250);
+});
+
 $('#worksList').addEventListener('click', async (e) => {
   const btn = e.target.closest('button');
   if (!btn) return;
@@ -252,20 +379,25 @@ $('#worksList').addEventListener('click', async (e) => {
   if (!work) return;
 
   if (btn.dataset.action === 'open') {
+    // 切换作品前先把当前作品的待保存改动送出
+    autosaver.flush();
     state.currentWorkId = work.id;
     $('#titleInput').value = work.title;
     $('#editor').value = work.content;
     saveDraft();
     updateCharCount();
+    setSaveStatus(`已打开，修改会自动保存`);
     $('#resultCard').classList.add('hidden');
     switchTab('write');
   } else if (btn.dataset.action === 'delete') {
     if (!confirm(`确定删除《${work.title}》吗？此操作不可恢复。`)) return;
     try {
       await api(`/api/works/${work.id}`, { method: 'DELETE' });
-      if (state.currentWorkId === work.id) state.currentWorkId = null;
-      saveDraft();
-      await loadWorks();
+      if (state.currentWorkId === work.id) {
+        state.currentWorkId = null;
+        saveDraft();
+      }
+      await loadWorks($('#worksSearch').value);
       toast('已删除');
     } catch (err) {
       toast(err.message);
@@ -311,6 +443,7 @@ $('#trainList').addEventListener('click', async (e) => {
   const day = Number(card.dataset.day);
   const note = card.querySelector('.day-note').value;
   btn.disabled = true;
+  btn.textContent = '保存中…';
   try {
     state.training = await api('/api/training/checkin', {
       method: 'POST',
@@ -322,6 +455,7 @@ $('#trainList').addEventListener('click', async (e) => {
   } catch (err) {
     toast(err.message);
     btn.disabled = false;
+    btn.textContent = '标记完成';
   }
 });
 
@@ -334,16 +468,16 @@ function switchTab(name) {
 document.querySelectorAll('.tab').forEach((t) => {
   t.addEventListener('click', () => {
     switchTab(t.dataset.tab);
-    if (t.dataset.tab === 'works') loadWorks();
+    if (t.dataset.tab === 'works') loadWorks($('#worksSearch').value);
     if (t.dataset.tab === 'training') loadTraining();
   });
 });
 
 $('#editor').addEventListener('input', () => {
   updateCharCount();
-  saveDraft();
+  scheduleAutosave();
 });
-$('#titleInput').addEventListener('input', saveDraft);
+$('#titleInput').addEventListener('input', scheduleAutosave);
 $('#btnNew').addEventListener('click', resetEditor);
 $('#btnSave').addEventListener('click', saveWork);
 $('#btnDiagnose').addEventListener('click', diagnose);
